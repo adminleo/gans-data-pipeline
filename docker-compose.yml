@@ -1,0 +1,26 @@
+# Local MySQL for phase 1. Port 3307 on purpose: 3306 is often already taken by
+# a system MySQL, and the failure when it is looks like a credentials problem
+# rather than a port clash.
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: gans-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: gans_root_local
+      MYSQL_DATABASE: gans
+      MYSQL_USER: gans
+      MYSQL_PASSWORD: gans_local_dev
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - gans_mysql:/var/lib/mysql
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-ugans", "-pgans_local_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  gans_mysql:
