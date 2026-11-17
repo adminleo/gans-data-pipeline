@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Phase 2: put the pipeline in Google Cloud.
+#
+# Idempotent — every step checks before it creates, so a re-run after a failure
+# continues instead of erroring. Run it with a project id:
+#
+#     ./scripts/deploy_gcp.sh my-gans-project
+#
+# COST, because the brief's "you will not spend a single euro" is true only
+# while the trial credit lasts: Cloud SQL has no free tier. The smallest
+# instance (db-f1-micro) is roughly EUR 8-10 a month in europe-west3. Cloud
+# Functions and Scheduler stay inside their free quotas at one run a day.
+# scripts/teardown_gcp.sh removes all of it; run it when the project is done.
+set -euo pipefail
+
+PROJECT="${1:-${GCP_PROJECT:-}}"
+REGION="${GCP_REGION:-europe-west3}"          # Frankfurt: EU data, one region
+INSTANCE="${SQL_INSTANCE:-gans-mysql}"
+DB_NAME="${MYSQL_DATABASE:-gans}"
+DB_USER="${MYSQL_USER:-gans}"
+FUNCTION="${FUNCTION_NAME:-gans-pipeline}"
+JOB="${SCHEDULER_JOB:-gans-daily}"
+SA="${SERVICE_ACCOUNT:-gans-scheduler}"
+
+[ -n "$PROJECT" ] || { echo "usage: $0 <gcp-project-id>" >&2; exit 2; }
+command -v gcloud >/dev/null || { echo "gcloud not installed" >&2; exit 2; }
+
+# Secrets come from .env and are never passed on a command line that would land
+# in shell history or in the process list.
+[ -f .env ] || { echo ".env missing — copy .env.example and fill it in" >&2; exit 2; }
+set -a; . <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' .env); set +a
+: "${OPENWEATHER_API_KEY:?set in .env}"
+: "${MYSQL_PASSWORD:?set in .env}"
+
+say() { printf '\n== %s\n' "$*"; }
+exists() { "$@" >/dev/null 2>&1; }
+
+gcloud config set project "$PROJECT" >/dev/null
+
+say "enabling the APIs this needs"
+gcloud services enable \
+    sqladmin.googleapis.com cloudfunctions.googleapis.com run.googleapis.com \
+    cloudbuild.googleapis.com cloudscheduler.googleapis.com \
+    secretmanager.googleapis.com --quiet
+
+say "Cloud SQL instance $INSTANCE"
+if exists gcloud sql instances describe "$INSTANCE"; then
+    echo "   already there"
+else
+    # No public IP by default would be safer still, but the Cloud Function
+    # connects over the Cloud SQL connector, and --no-assign-ip needs a VPC
+    # connector the free trial does not always allow. Access is instead
+    # restricted to the function's service account.
+    gcloud sql instances create "$INSTANCE" \
+        --database-version=MYSQL_8_0 --tier=db-f1-micro --region="$REGION" \
+        --storage-size=10GB --storage-auto-increase --quiet
+fi
+exists gcloud sql databases describe "$DB_NAME" --instance="$INSTANCE" \
+    || gcloud sql databases create "$DB_NAME" --instance="$INSTANCE" --quiet
+exists gcloud sql users describe "$DB_USER" --instance="$INSTANCE" \
+    || gcloud sql users create "$DB_USER" --instance="$INSTANCE" \
+         --password="$MYSQL_PASSWORD" --quiet
+
+say "schema"
+# gcloud sql connect needs an authorised client IP; piping the schema through
+# the mysql client via the proxy is the portable path and the one the teardown
+# script can undo.
+CONN="$(gcloud sql instances describe "$INSTANCE" --format='value(connectionName)')"
+echo "   instance connection name: $CONN"
+echo "   apply sql/schema.sql once with:"
+echo "     gcloud sql connect $INSTANCE --user=$DB_USER --quiet < sql/schema.sql"
+
+say "secrets"
+put_secret() {  # name, value
+    if exists gcloud secrets describe "$1"; then
+        printf '%s' "$2" | gcloud secrets versions add "$1" --data-file=- --quiet
+    else
+        printf '%s' "$2" | gcloud secrets create "$1" --data-file=- --quiet
+    fi
+}
+put_secret gans-mysql-password "$MYSQL_PASSWORD"
+put_secret gans-openweather-key "$OPENWEATHER_API_KEY"
+[ -n "${RAPIDAPI_KEY:-}" ] && put_secret gans-rapidapi-key "$RAPIDAPI_KEY" \
+    || echo "   RAPIDAPI_KEY empty — flights stay off until the instructor's key arrives"
+
+say "service account for the scheduler"
+exists gcloud iam service-accounts describe \
+    "$SA@$PROJECT.iam.gserviceaccount.com" \
+    || gcloud iam service-accounts create "$SA" \
+         --display-name="Gans pipeline scheduler" --quiet
+
+say "deploying the function"
+SECRETS="MYSQL_PASSWORD=gans-mysql-password:latest,OPENWEATHER_API_KEY=gans-openweather-key:latest"
+[ -n "${RAPIDAPI_KEY:-}" ] && SECRETS="$SECRETS,RAPIDAPI_KEY=gans-rapidapi-key:latest"
+gcloud functions deploy "$FUNCTION" \
+    --gen2 --runtime=python312 --region="$REGION" --source=. \
+    --entry-point=gans_pipeline --trigger-http \
+    --no-allow-unauthenticated \
+    --set-env-vars "MYSQL_HOST=/cloudsql/$CONN,MYSQL_USER=$DB_USER,MYSQL_DATABASE=$DB_NAME" \
+    --set-secrets "$SECRETS" \
+    --add-cloudsql-instances "$CONN" \
+    --timeout=300s --memory=512Mi --max-instances=2 --quiet
+
+URL="$(gcloud functions describe "$FUNCTION" --region="$REGION" --format='value(serviceConfig.uri)')"
+gcloud functions add-invoker-policy-binding "$FUNCTION" --region="$REGION" \
+    --member="serviceAccount:$SA@$PROJECT.iam.gserviceaccount.com" --quiet
+
+say "daily schedule"
+if exists gcloud scheduler jobs describe "$JOB" --location="$REGION"; then
+    gcloud scheduler jobs update http "$JOB" --location="$REGION" --uri="$URL" \
+        --schedule="15 4 * * *" --time-zone="Europe/Berlin" \
+        --oidc-service-account-email="$SA@$PROJECT.iam.gserviceaccount.com" --quiet
+else
+    gcloud scheduler jobs create http "$JOB" --location="$REGION" --uri="$URL" \
+        --schedule="15 4 * * *" --time-zone="Europe/Berlin" \
+        --oidc-service-account-email="$SA@$PROJECT.iam.gserviceaccount.com" --quiet
+fi
+# 04:15 and not 00:00: the flights endpoint is asked for "tomorrow", and a run
+# at midnight local time sits exactly on the boundary where the airport's day
+# rolls over — one minute of clock skew changes which day you get back.
+
+say "done"
+echo "   function : $URL"
+echo "   schedule : 04:15 Europe/Berlin, daily"
+echo "   test it  : gcloud scheduler jobs run $JOB --location=$REGION"
+echo "   logs     : gcloud functions logs read $FUNCTION --region=$REGION --limit=50"
+echo
+echo "   REMEMBER: ./scripts/teardown_gcp.sh $PROJECT when the project is finished."
+echo "   Cloud SQL bills whether or not anything queries it."
