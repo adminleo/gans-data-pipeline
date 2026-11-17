@@ -6,26 +6,42 @@ bring people who need them. This repository is the pipeline that collects the
 data — city facts from Wikipedia, weather and arriving flights from APIs — and
 loads it into SQL on a schedule.
 
-**Phase 1 (local) is built.** Phase 2 moves the same code to Google Cloud
-Functions behind Cloud SQL; the loader already sits behind a connection URL read
-from the environment, so that step is configuration rather than a rewrite.
+**All of it is built.** Scraping, weather, flights, the loader and the Cloud
+Function entry point. Local and cloud call the same `gans.pipeline.run()`; what
+differs is who invokes it and where the connection URL points. The two API keys
+go in `.env` and the pipeline reports a missing one by name instead of failing
+the run.
 
 | | |
 |---|---|
 | Cities scraped | Berlin, Hamburg, Munich, plus any slug you pass |
 | Store | MySQL 8.4 in Docker, four tables, foreign keys enforced |
 | Re-runnable | yes — three consecutive runs leave the row counts unchanged |
-| Tests | 20, of which 15 run offline |
+| Tests | 38, of which 33 run offline |
 
 ```bash
 docker compose up -d                                   # MySQL on 127.0.0.1:3307
 python3 -m venv .venv && ./.venv/bin/pip install -r requirements.txt
 cp .env.example .env                                   # fill in API keys later
 set -a; . .env; set +a
-./.venv/bin/python scripts/run_phase1.py               # Berlin, Hamburg, Munich
-./.venv/bin/python scripts/run_phase1.py Tokyo Lagos   # or anywhere
+./.venv/bin/python scripts/run_pipeline.py             # all three sources
+./.venv/bin/python scripts/run_pipeline.py --no-flights  # while a key is pending
+./.venv/bin/python scripts/run_phase1.py Tokyo Lagos   # cities only, anywhere
 ./.venv/bin/python -m unittest discover -s tests -v
 ```
+
+A run with no keys at all still loads the cities and says exactly what it could
+not reach:
+
+```json
+{ "cities_written": 3, "population_rows": 3,
+  "weather_error": "RuntimeError: OPENWEATHER_API_KEY is not set. ...",
+  "flights_error": "RuntimeError: RAPIDAPI_KEY is not set. ...",
+  "table_counts": { "cities": 3, "city_population": 3, "weather": 0, "flights": 0 } }
+```
+
+Partial success is the normal state of a pipeline with three sources, so a
+weather outage does not cost the day's flight data.
 
 ## The population column is not what it looks like
 
@@ -109,15 +125,55 @@ here has an address in it. The alternative to being throttled is being blocked.
 
 ```
 gans/cities.py        the scraper, and the label variants it is built for
+gans/weather.py       OpenWeather 5-day forecast; parsing split from fetching
+gans/flights.py       AeroDataBox arrivals, two windows per day
+gans/pipeline.py      run() — the one function local and cloud both call
 gans/db.py            connection from the environment, upserts, id lookup
+main.py               Cloud Function entry point and its deploy command
 sql/schema.sql        four tables; the comments carry the design reasoning
-scripts/run_phase1.py scrape -> load -> print the row counts
+scripts/run_pipeline.py  the whole thing, locally
+scripts/run_phase1.py    cities only, for scraping any city you name
 docker-compose.yml    MySQL 8.4 on port 3307 (3306 is usually taken)
-tests/                15 offline, 5 against the running database
+tests/                33 offline, 5 against the running database
 ```
 
-## Still to come
+## Two API shapes that mislead
 
-Weather (OpenWeatherMap) and arriving flights (AeroDataBox) land in the tables
-that already exist for them; both need an API key in `.env`, and neither key is
-in this repository or its history. Phase 2 deploys the same functions to GCP.
+**OpenWeather omits `rain` instead of sending zero.** On a dry three-hour slot
+the key is absent from the payload entirely. `entry["rain"]["3h"]` therefore
+raises on most slots, and the usual fix — `.get("rain", {}).get("3h")` — returns
+`None`, which stores "it did not rain" and "we have no reading" as the same
+value. Dry weather is a measurement; it is recorded as `0.0`, and a test asserts
+the column has no missing values.
+
+**AeroDataBox caps an arrivals window at 12 hours.** "Flights arriving
+tomorrow" is 24, so a single midnight-to-midnight call returns 400 — and the
+tempting repair, asking for the first twelve hours, quietly discards every
+afternoon arrival, which is most of them. `tomorrow_windows()` returns the two
+windows, with tests for month-end and leap-day rollover and for the format the
+endpoint accepts (no seconds, no `Z`).
+
+The same flight can appear in both windows when its schedule shifts across the
+boundary, so the frame is de-duplicated on the database's own key before loading
+rather than leaving it to the upsert — otherwise the row count a run reports is
+larger than what it actually wrote.
+
+## Phase 2: the cloud
+
+`main.py` is the Cloud Function entry point and carries the deploy command.
+Three choices in it are worth stating:
+
+`--no-allow-unauthenticated`, because a public HTTP endpoint that writes to your
+database and spends your API quota is a bill waiting to happen. Cloud Scheduler
+invokes it with a service-account token instead.
+
+`--set-secrets` rather than `--set-env-vars` for the three credentials.
+Environment variables are visible to anyone who can describe the function;
+Secret Manager versions are not.
+
+`europe-west3` (Frankfurt), in the same region as the Cloud SQL instance. Data
+stays in the EU, and a cross-region hop would cost egress and latency on every
+row.
+
+The function always returns 200 with its summary, including on partial failure,
+so the scheduler does not retry a run that already loaded two of three sources.
