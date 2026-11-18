@@ -46,6 +46,11 @@ if exists gcloud sql instances describe "$INSTANCE"; then
     confirm "Cloud SQL instance $INSTANCE AND ALL ITS DATA" \
         && gcloud sql instances delete "$INSTANCE" --quiet
 fi
+BUCKET_NAME="${SNAPSHOT_BUCKET:-$PROJECT-snapshot}"
+if exists gcloud storage buckets describe "gs://$BUCKET_NAME"; then
+    confirm "bucket gs://$BUCKET_NAME and its contents" \
+        && gcloud storage rm -r "gs://$BUCKET_NAME" --quiet
+fi
 for s in gans-mysql-password gans-openweather-key gans-rapidapi-key; do
     exists gcloud secrets describe "$s" && { confirm "secret $s" && gcloud secrets delete "$s" --quiet; }
 done
