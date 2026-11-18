@@ -112,3 +112,45 @@ class TestIdempotentLoad(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class TestConnectionUrl(unittest.TestCase):
+    """How the URL is built, which differs between a laptop and Cloud Run."""
+
+    def _url(self, **env):
+        import importlib
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update({k: v for k, v in env.items()})
+        try:
+            importlib.reload(db)
+            return db.connection_url()
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+            importlib.reload(db)
+
+    def test_a_tcp_host_keeps_host_and_port(self):
+        url = self._url(MYSQL_HOST="127.0.0.1", MYSQL_PORT="3307",
+                        MYSQL_USER="u", MYSQL_PASSWORD="p", MYSQL_DATABASE="d")
+        self.assertIn("@127.0.0.1:3307/d", url)
+        self.assertNotIn("unix_socket", url)
+
+    def test_a_socket_path_becomes_a_unix_socket(self):
+        """Cloud Run mounts Cloud SQL at /cloudsql/<connection>. Passed as a
+        hostname it becomes a DNS lookup for a string full of slashes, and the
+        error blames the host instead of the configuration."""
+        url = self._url(MYSQL_HOST="/cloudsql/proj:region:inst",
+                        MYSQL_USER="u", MYSQL_PASSWORD="p", MYSQL_DATABASE="d")
+        self.assertIn("unix_socket=/cloudsql/proj:region:inst", url)
+        self.assertIn("@/d", url)
+
+    def test_a_password_with_punctuation_survives(self):
+        """An unescaped '@' or '/' in the password silently truncates the URL
+        and the failure reads as a wrong host."""
+        url = self._url(MYSQL_HOST="127.0.0.1", MYSQL_USER="u",
+                        MYSQL_PASSWORD="p@ss/w:rd", MYSQL_DATABASE="d")
+        self.assertNotIn("p@ss/w:rd", url)
+        self.assertIn("p%40ss%2Fw%3Ard", url)

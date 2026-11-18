@@ -13,6 +13,7 @@ a minute, or be replayed after a failure, without changing the data.
 from __future__ import annotations
 
 import os
+from urllib.parse import quote_plus
 
 import pandas as pd
 from sqlalchemy import create_engine, text
@@ -31,7 +32,16 @@ def connection_url() -> str:
     user = os.environ.get("MYSQL_USER", "gans")
     password = os.environ.get("MYSQL_PASSWORD", "")
     database = os.environ.get("MYSQL_DATABASE", "gans")
-    return f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}?charset=utf8mb4"
+    quoted = quote_plus(password)
+
+    # Cloud Run and Cloud Functions reach Cloud SQL through a unix socket
+    # mounted at /cloudsql/<instance connection name>, not over TCP. Passing
+    # that path as a hostname produces a DNS lookup for a string with slashes
+    # in it, and the error names the host rather than the mistake.
+    if host.startswith("/"):
+        return (f"mysql+pymysql://{user}:{quoted}@/{database}"
+                f"?unix_socket={host}&charset=utf8mb4")
+    return f"mysql+pymysql://{user}:{quoted}@{host}:{port}/{database}?charset=utf8mb4"
 
 
 def engine() -> Engine:
