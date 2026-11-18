@@ -1,0 +1,159 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gans Pipeline — live</title>
+<style>
+  :root{
+    --bg:#ffffff; --fg:#111418; --muted:#5b6570; --line:#e3e7eb;
+    --card:#f7f9fb; --warn-bg:#fff6e5; --warn-fg:#7a4b00; --warn-line:#f0d9a8;
+    --accent:#1b5e9c;
+  }
+  @media (prefers-color-scheme:dark){
+    :root:not([data-theme="light"]){
+      --bg:#14171a; --fg:#e8ecef; --muted:#9aa5ae; --line:#2b3135;
+      --card:#1c2024; --warn-bg:#2e2417; --warn-fg:#f0c987; --warn-line:#5a4420;
+      --accent:#7fb2e5;
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+    font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    padding:32px 16px 64px}
+  main{max-width:860px;margin:0 auto}
+  h1{font-size:1.5rem;margin:0 0 .25rem;letter-spacing:-.01em}
+  .sub{color:var(--muted);margin:0 0 1.75rem}
+  .sub a{color:var(--accent)}
+  .note{border:1px solid var(--warn-line);background:var(--warn-bg);color:var(--warn-fg);
+    padding:.7rem .9rem;border-radius:8px;margin:0 0 1.5rem;font-size:.92rem}
+  .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(248px,1fr));margin:0 0 2rem}
+  .card{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:14px 16px}
+  .card h2{font-size:1.05rem;margin:0 0 .15rem}
+  .where{color:var(--muted);font-size:.84rem;margin:0 0 .8rem}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:.3rem .8rem;margin:0;font-size:.92rem}
+  dt{color:var(--muted)}
+  dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+  .caveat{color:var(--muted);font-size:.8rem;margin:.7rem 0 0;line-height:1.4}
+  table{border-collapse:collapse;width:100%;font-size:.92rem;margin:0 0 2rem}
+  th,td{text-align:left;padding:.45rem .6rem;border-bottom:1px solid var(--line)}
+  td:last-child,th:last-child{text-align:right;font-variant-numeric:tabular-nums}
+  h3{font-size:1rem;margin:2rem 0 .6rem}
+  footer{color:var(--muted);font-size:.86rem;border-top:1px solid var(--line);padding-top:1rem}
+  code{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:.1em .35em;font-size:.88em}
+</style>
+<main>
+  <h1>Gans Pipeline</h1>
+  <p class="sub">City facts, weather and arriving flights, collected daily and
+    loaded into SQL in Google Cloud.
+    <a href="https://github.com/adminleo/gans-data-pipeline">Source and write-up on GitHub</a>.</p>
+
+  <div id="status" class="note">Loading the latest snapshot…</div>
+  <div id="cities" class="grid"></div>
+
+  <h3>What is in the database</h3>
+  <table id="counts"><tbody></tbody></table>
+
+  <h3>Where the data comes from</h3>
+  <table id="sources"><tbody></tbody></table>
+
+  <footer>
+    <p>The page is static. It reads a small JSON snapshot that the pipeline
+      publishes at the end of every run, so the numbers are live but the
+      database stays closed — nothing here holds a credential, and the SQL
+      instance has no public route. If the snapshot is missing or stale, this
+      page says so rather than showing the last thing it happened to have.</p>
+  </footer>
+</main>
+<script>
+// Try the published snapshot first, then the copy committed next to this page,
+// so the site works before the bucket exists and keeps working if it goes away.
+const SOURCES = [
+  "https://storage.googleapis.com/gans-pipeline-leo-snapshot/snapshot.json",
+  "snapshot.json"
+];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num = (v, suffix = "") =>
+  (v === null || v === undefined) ? "—" : esc(v) + suffix;
+
+function ageText(iso) {
+  const mins = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (!isFinite(mins)) return "unknown age";
+  if (mins < 2) return "just now";
+  if (mins < 90) return `${mins} minutes ago`;
+  const h = Math.round(mins / 60);
+  if (h < 48) return `${h} hours ago`;
+  return `${Math.round(h / 24)} days ago`;
+}
+
+function render(d, origin) {
+  const age = (Date.now() - new Date(d.generated_at).getTime()) / 3600000;
+  // Over 36 hours means the daily run has missed at least one slot. Saying so
+  // is more useful than quietly presenting old numbers as current.
+  $("status").textContent = age > 36
+    ? `⚠ This snapshot is ${ageText(d.generated_at)} — the daily run has not reported since. The figures below are that old.`
+    : `Snapshot generated ${ageText(d.generated_at)} · ${new Date(d.generated_at).toLocaleString()} · from ${origin}`;
+
+  $("cities").innerHTML = (d.cities || []).map(c => {
+    const w = c.weather_24h, f = c.flights;
+    const rows = [
+      ["Country", esc(c.country)],
+      ["Population", c.population === null ? "—" : Number(c.population).toLocaleString()],
+      w ? ["Next 24 h", `${num(w.temp_min_c)} to ${num(w.temp_max_c, " °C")}`] : null,
+      w ? ["Feels like", num(w.feels_like_avg_c, " °C")] : null,
+      w ? ["Rain", `${num(w.rain_mm_total, " mm")} over ${num(w.wet_slots)}/${num(w.slots)} slots`] : null,
+      f ? ["Arrivals tomorrow", num(f.arrivals_tomorrow)] : null,
+    ].filter(Boolean);
+    // The population label and date travel with the number because Wikipedia
+    // uses a different label and a different reference year for nearly every
+    // city — printing the figure alone invites a comparison it cannot support.
+    const caveat = c.population === null ? "" :
+      `<p class="caveat">Population reported as “${esc(c.population_label)}”, as of ${esc(c.population_as_of)}.</p>`;
+    return `<article class="card">
+      <h2>${esc(c.city)}</h2>
+      <p class="where">${num(c.latitude)}, ${num(c.longitude)}</p>
+      <dl>${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl>
+      ${caveat}
+      ${f ? "" : '<p class="caveat">No flight data yet — the arrivals API key is pending.</p>'}
+    </article>`;
+  }).join("") || "<p>No cities in the snapshot.</p>";
+
+  $("counts").querySelector("tbody").innerHTML =
+    Object.entries(d.row_counts || {}).map(([t, n]) =>
+      `<tr><th>${esc(t)}</th><td>${Number(n).toLocaleString()}</td></tr>`).join("");
+
+  $("sources").querySelector("tbody").innerHTML =
+    Object.entries(d.sources || {}).map(([k, v]) =>
+      `<tr><th>${esc(k)}</th><td style="text-align:left">${esc(v)}</td></tr>`).join("");
+}
+
+// Each source gets its own deadline. Without one, a published snapshot that is
+// unreachable — bucket missing, CORS not configured, network hole — leaves the
+// page on "Loading…" for however long the browser takes to give up, which in
+// testing was several seconds of a blank card grid before the local fallback
+// was even attempted.
+async function fetchWithin(url, ms) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const r = await fetch(url, { cache: "no-store", signal: ctl.signal });
+    return r.ok ? await r.json() : null;
+  } catch (e) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+(async () => {
+  for (const url of SOURCES) {
+    const data = await fetchWithin(url, 2500);
+    if (data) {
+      render(data, url.startsWith("http") ? "Cloud Storage" : "the repository");
+      return;
+    }
+  }
+  $("status").textContent =
+    "No snapshot could be loaded. The pipeline may not have run yet, or the published file is unreachable.";
+})();
+</script>

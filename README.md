@@ -18,6 +18,7 @@ the run.
 | Store | MySQL 8.4 in Docker, four tables, foreign keys enforced |
 | Re-runnable | yes — three consecutive runs leave the row counts unchanged |
 | Tests | 38, of which 33 run offline |
+| Live page | `docs/` — static, reads the published snapshot |
 
 ```bash
 docker compose up -d                                   # MySQL on 127.0.0.1:3307
@@ -42,6 +43,59 @@ not reach:
 
 Partial success is the normal state of a pipeline with three sources, so a
 weather outage does not cost the day's flight data.
+
+## How it fits together
+
+```
+  en.wikipedia.org          OpenWeather              AeroDataBox
+  (city facts, scraped)     (5-day forecast)         (arrivals, 2x12h)
+          │                        │                        │
+          └────────────┬───────────┴────────────┬───────────┘
+                       ▼                        ▼
+              ┌─────────────────────────────────────────┐
+   Cloud      │  gans.pipeline.run()                    │   same function
+   Scheduler →│  scrape → fetch → upsert → snapshot     │   runs locally
+   04:15 CET  └─────────────────────────────────────────┘   and in the cloud
+                       │                        │
+                       ▼                        ▼
+            Cloud SQL (MySQL 8)         Cloud Storage
+            4 tables, no public IP      snapshot.json, public, ~1.6 KB
+                                                 │
+                                                 ▼
+                                    GitHub Pages — the live page
+```
+
+**One function, two environments.** `gans/pipeline.py` is called by
+`scripts/run_pipeline.py` locally and by `main.py` in the Cloud Function. The
+difference is who calls it and what the connection URL points at, so a problem
+reproduces on a laptop instead of only in a log.
+
+**The page never touches the database.** The obvious way to show results is a
+Streamlit app querying Cloud SQL — which means database credentials inside a
+public app and an instance with a public IP, and an instance with a public IP
+starts collecting login attempts within days. Instead the pipeline writes about
+1.6 KB of JSON to a public bucket at the end of each run, and the page reads
+only that. Nothing in the browser holds a credential and the database keeps no
+public route.
+
+Two consequences worth naming. The snapshot is written **last**, so it always
+describes a finished run — written first, a later failure would leave a
+published state that is untrue and a page with no way to tell. And the page
+**says when the data is old**: past 36 hours it reports the age instead of
+presenting stale numbers as current, because a pipeline that silently stops is
+the failure mode that costs you a week.
+
+## The four decisions a reviewer should check
+
+| Decision | Why not the obvious thing |
+|---|---|
+| `INSERT … ON DUPLICATE KEY UPDATE`, not `to_sql` | all three `if_exists` modes are wrong for a scheduled job: `append` duplicates, `replace` drops the history, `fail` stops the scheduler |
+| population keyed on `(city, reference period)` | keyed on scrape time the table went 3 rows → 6 on the second run; the clock had moved, the figures had not |
+| two 12-hour windows for arrivals | the endpoint caps a window at 12 h; one midnight-to-midnight call returns 400, and asking for the first half drops every afternoon arrival |
+| dry weather stored as `0.0`, not NULL | OpenWeather omits `rain` rather than sending zero — 71 of 120 slots in the first live run — and NULL would merge "it did not rain" with "no reading" |
+
+Each is asserted in `tests/`, so the reasoning survives a future edit that only
+reads the code.
 
 ## The population column is not what it looks like
 

@@ -12,7 +12,7 @@ import os
 import pandas as pd
 
 from . import cities as cities_mod
-from . import db, flights, weather
+from . import db, flights, snapshot, weather
 
 DEFAULT_CITIES = ["Berlin", "Hamburg", "Munich"]
 
@@ -57,4 +57,13 @@ def run(slugs: list[str] | None = None, *, with_weather: bool = True,
             summary["flights_error"] = f"{type(exc).__name__}: {exc}"
 
     summary["table_counts"] = db.table_counts(eng).set_index("table")["rows"].to_dict()
+
+    # The public snapshot is written last, so it always describes a completed
+    # run. Writing it first would publish a state that a later failure makes
+    # untrue, and a page has no way to tell.
+    try:
+        summary["snapshot"] = snapshot.publish(snapshot.build(eng))
+    except Exception as exc:                           # noqa: BLE001
+        summary["snapshot_error"] = f"{type(exc).__name__}: {exc}"
+
     return summary
