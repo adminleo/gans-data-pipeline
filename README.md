@@ -31,8 +31,20 @@ set -a; . .env; set +a
 ./.venv/bin/python -m unittest discover -s tests -v
 ```
 
-A run with no keys at all still loads the cities and says exactly what it could
-not reach:
+A complete run, all three sources, 24 November 2026:
+
+```json
+{ "cities_written": 3, "population_rows": 3,
+  "weather_rows": 120, "flight_rows": 676,
+  "table_counts": { "cities": 3, "city_population": 3,
+                    "weather": 264, "flights": 676 } }
+```
+
+676 arrivals at Berlin, Hamburg and Munich for the following day, in two
+twelve-hour windows per airport — six API calls in total.
+
+A run with a key missing still loads everything else and says exactly what it
+could not reach:
 
 ```json
 { "cities_written": 3, "population_rows": 3,
