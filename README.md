@@ -274,3 +274,13 @@ that looked untouched was the Docker container on the laptop
 (`MYSQL_HOST=127.0.0.1:3307`), not the Cloud SQL instance the function writes
 to. The query was right, the conclusion was wrong, and the mistake was reading
 the number without checking which system it described.
+
+Which is why every run now opens with the answer to "written where?":
+
+```json
+{ "target": "gans at 127.0.0.1:3307 (local container)", "weather_rows": 120 }
+```
+
+Host, port and database name, no credentials. The same code writes to a laptop
+container and to Cloud SQL, the difference is one environment variable, and a
+row count from the wrong one looks exactly like a measurement.
