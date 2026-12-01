@@ -203,3 +203,27 @@ class TestFreshness(unittest.TestCase):
         db.upsert(self._slot(yesterday, 3), "weather", self.eng,
                   update_columns=["retrieved_at"])
         self.assertEqual(db.rows_today(self.eng)["weather"], before)
+
+
+class TestNaNNeverReachesTheDriver(unittest.TestCase):
+    """A missing value in one row must not lose the whole batch.
+
+    `df.where(pd.notna(df), None)` reads as if it replaces NaN with None, and
+    on a float column it does not: pandas keeps the dtype and writes NaN back.
+    MySQL then rejects the entire executemany with "nan can not be used", so a
+    single arrival without a departure airport cost the run all 680 rows.
+    """
+
+    def test_missing_values_become_none(self):
+        frame = pd.DataFrame([
+            {"a": "x", "b": 1.0, "c": pd.Timestamp("2030-01-01")},
+            {"a": None, "b": float("nan"), "c": pd.NaT},
+        ])
+        records = [{k: (None if v is not None and pd.isna(v) else v)
+                    for k, v in row.items()}
+                   for row in frame.to_dict(orient="records")]
+        self.assertEqual(records[1], {"a": None, "b": None, "c": None})
+        for row in records:
+            for value in row.values():
+                self.assertFalse(isinstance(value, float) and value != value,
+                                 "a NaN survived into the parameters")

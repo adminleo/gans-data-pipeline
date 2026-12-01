@@ -73,7 +73,14 @@ def upsert(df: pd.DataFrame, table: str, eng: Engine,
         setclause = f"`{cols[0]}` = `{cols[0]}`"
     sql = text(f"INSERT INTO `{table}` ({collist}) VALUES ({placeholders}) "
                f"ON DUPLICATE KEY UPDATE {setclause}")
-    records = df.where(pd.notna(df), None).to_dict(orient="records")
+    # `df.where(pd.notna(df), None)` looks like it does this and does not: on a
+    # float column pandas keeps the dtype and puts NaN back, so the NaN reaches
+    # the driver and MySQL rejects the whole batch with "nan can not be used".
+    # One missing value in one row therefore loses every row in the run — which
+    # is what happened to the flights leg: some arrivals carry no departure
+    # airport. Sanitised per value instead, after the frame is already dicts.
+    records = [{k: (None if v is not None and pd.isna(v) else v) for k, v in row.items()}
+               for row in df.to_dict(orient="records")]
     with eng.begin() as conn:
         conn.execute(sql, records)
     return len(records)
