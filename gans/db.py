@@ -114,6 +114,26 @@ def store_population(cities_with_ids: pd.DataFrame, eng: Engine) -> int:
                   update_columns=["population", "population_label", "last_seen_at"])
 
 
+def rows_today(eng: Engine) -> dict[str, int]:
+    """How many rows this pipeline wrote today, per source table.
+
+    `table_counts` answers "how much is in there", which grows forever and
+    therefore cannot tell you that nothing arrived this morning. This answers
+    the only question a daily pipeline has to answer about itself, and it is
+    the one the console cannot: did today happen?
+
+    Counted on `retrieved_at`, the time we fetched, not on the forecast or
+    arrival time — a run that fetches tomorrow's flights still happened today.
+    """
+    out: dict[str, int] = {}
+    with eng.begin() as conn:
+        for t in ("weather", "flights"):
+            n = conn.execute(text(
+                f"SELECT COUNT(*) FROM `{t}` WHERE DATE(retrieved_at) = CURDATE()")).scalar()
+            out[t] = int(n)
+    return out
+
+
 def table_counts(eng: Engine) -> pd.DataFrame:
     rows = []
     with eng.begin() as conn:

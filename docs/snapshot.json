@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "generated_at": "2026-11-24T07:07:38+00:00",
+  "generated_at": "2026-12-01T17:07:41+00:00",
   "cities": [
     {
       "city": "Berlin",
@@ -11,20 +11,20 @@
       "population_label": "city/state",
       "population_as_of": "2022 census",
       "weather_24h": {
-        "window_from": "2026-11-24 09:00:00",
-        "window_to": "2026-11-25 06:00:00",
+        "window_from": "2026-12-01 18:00:00",
+        "window_to": "2026-12-02 15:00:00",
         "slots": 8,
-        "temp_min_c": -0.7,
-        "temp_max_c": 3.6,
-        "feels_like_avg_c": -0.3,
+        "temp_min_c": 0.4,
+        "temp_max_c": 4.8,
+        "feels_like_avg_c": -0.9,
         "rain_mm_total": 0.0,
         "wet_slots": 0.0,
-        "retrieved_at": "2026-11-24 07:07:35"
+        "retrieved_at": "2026-12-01 17:07:37"
       },
       "flights": {
-        "arrivals_tomorrow": 190,
-        "first_arrival": "2026-11-25 06:20:00",
-        "last_arrival": "2026-11-25 23:25:00"
+        "arrivals_tomorrow": 196,
+        "first_arrival": "2026-12-02 06:20:00",
+        "last_arrival": "2026-12-02 23:25:00"
       }
     },
     {
@@ -36,20 +36,20 @@
       "population_label": "city",
       "population_as_of": "2024-12-31",
       "weather_24h": {
-        "window_from": "2026-11-24 09:00:00",
-        "window_to": "2026-11-25 06:00:00",
+        "window_from": "2026-12-01 18:00:00",
+        "window_to": "2026-12-02 15:00:00",
         "slots": 8,
-        "temp_min_c": -3.6,
-        "temp_max_c": 2.2,
-        "feels_like_avg_c": -0.3,
+        "temp_min_c": 2.5,
+        "temp_max_c": 8.8,
+        "feels_like_avg_c": 2.1,
         "rain_mm_total": 0.0,
         "wet_slots": 0.0,
-        "retrieved_at": "2026-11-24 07:07:36"
+        "retrieved_at": "2026-12-01 17:07:38"
       },
       "flights": {
         "arrivals_tomorrow": 124,
-        "first_arrival": "2026-11-25 07:40:00",
-        "last_arrival": "2026-11-25 22:45:00"
+        "first_arrival": "2026-12-02 07:40:00",
+        "last_arrival": "2026-12-02 22:45:00"
       }
     },
     {
@@ -61,28 +61,28 @@
       "population_label": "city",
       "population_as_of": "2025-12-31",
       "weather_24h": {
-        "window_from": "2026-11-24 09:00:00",
-        "window_to": "2026-11-25 06:00:00",
+        "window_from": "2026-12-01 18:00:00",
+        "window_to": "2026-12-02 15:00:00",
         "slots": 8,
-        "temp_min_c": -2.3,
-        "temp_max_c": 2.1,
-        "feels_like_avg_c": -3.9,
+        "temp_min_c": 0.2,
+        "temp_max_c": 4.8,
+        "feels_like_avg_c": 1.6,
         "rain_mm_total": 0.0,
         "wet_slots": 0.0,
-        "retrieved_at": "2026-11-24 07:07:36"
+        "retrieved_at": "2026-12-01 17:07:38"
       },
       "flights": {
         "arrivals_tomorrow": 362,
-        "first_arrival": "2026-11-25 05:20:00",
-        "last_arrival": "2026-11-25 23:10:00"
+        "first_arrival": "2026-12-02 05:20:00",
+        "last_arrival": "2026-12-02 23:10:00"
       }
     }
   ],
   "row_counts": {
     "cities": 3,
     "city_population": 3,
-    "weather": 264,
-    "flights": 676
+    "weather": 384,
+    "flights": 1358
   },
   "sources": {
     "cities": "en.wikipedia.org (scraped)",

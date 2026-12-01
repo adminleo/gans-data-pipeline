@@ -97,7 +97,7 @@ published state that is untrue and a page with no way to tell. And the page
 presenting stale numbers as current, because a pipeline that silently stops is
 the failure mode that costs you a week.
 
-## The four decisions a reviewer should check
+## The five decisions a reviewer should check
 
 | Decision | Why not the obvious thing |
 |---|---|
@@ -105,6 +105,7 @@ the failure mode that costs you a week.
 | population keyed on `(city, reference period)` | keyed on scrape time the table went 3 rows → 6 on the second run; the clock had moved, the figures had not |
 | two 12-hour windows for arrivals | the endpoint caps a window at 12 h; one midnight-to-midnight call returns 400, and asking for the first half drops every afternoon arrival |
 | dry weather stored as `0.0`, not NULL | OpenWeather omits `rain` rather than sending zero — 71 of 120 slots in the first live run — and NULL would merge "it did not rain" with "no reading" |
+| a run that writes nothing fails | for three weeks the schedule existed and the tables stayed empty, because no part of the system turned "no rows today" into something a human would see |
 
 Each is asserted in `tests/`, so the reasoning survives a future edit that only
 reads the code.
@@ -241,5 +242,28 @@ Secret Manager versions are not.
 stays in the EU, and a cross-region hop would cost egress and latency on every
 row.
 
-The function always returns 200 with its summary, including on partial failure,
-so the scheduler does not retry a run that already loaded two of three sources.
+The function returns 200 with its summary on partial failure, so the scheduler
+does not retry a run that already loaded two of three sources.
+
+## Did it actually run?
+
+Every run reports `rows_today`, counted on `retrieved_at` in the database
+rather than on what the run believes it did:
+
+```json
+{ "weather_rows": 120, "flight_rows": 681,
+  "table_counts": { "weather": 384, "flights": 1357 },
+  "rows_today": { "weather": 120, "flights": 682 } }
+```
+
+`table_counts` grows forever and therefore cannot tell you that nothing arrived
+this morning. `rows_today` can, and both callers act on it: the local runner
+exits 1, and the Cloud Function returns 500 so Cloud Scheduler records a failed
+attempt.
+
+This exists because of a real three-week gap. The pipeline was deployed, the
+schedule was in the deploy script, and the only days with rows in the database
+were the days somebody ran it by hand — 17 and 18 November, then 24 November,
+then 1 December. Nothing was broken loudly enough to notice, which is the
+failure mode a daily job has. A green console says a resource exists; a row
+count says the job happened.
