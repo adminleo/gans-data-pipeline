@@ -33,7 +33,15 @@ def gans_pipeline(request):
     summary = run(slugs or None,
                   with_weather=(args.get("weather", "1") != "0" if args else True),
                   with_flights=(args.get("flights", "1") != "0" if args else True))
-    # Always 200 with the summary: a partial failure is reported in the body so
-    # the scheduler does not retry a run that already loaded two of three
-    # sources and would duplicate nothing but waste quota.
-    return summary, 200, {"Content-Type": "application/json"}
+    # A partial failure is reported in the body with a 200: the scheduler should
+    # not retry a run that already loaded two of three sources, because the
+    # retry would duplicate nothing and waste quota.
+    #
+    # A run that wrote nothing at all is different, and it is the failure this
+    # project actually had: the schedule existed for three weeks and the table
+    # stayed empty, because nothing turned "no rows" into an error anyone could
+    # see. 500 makes Cloud Scheduler record a failed attempt, which is the only
+    # place a human looks when they wonder whether it still runs.
+    today = summary.get("rows_today") or {}
+    status = 200 if sum(today.values()) else 500
+    return summary, status, {"Content-Type": "application/json"}

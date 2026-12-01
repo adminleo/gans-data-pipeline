@@ -57,6 +57,14 @@ def run(slugs: list[str] | None = None, *, with_weather: bool = True,
             summary["flights_error"] = f"{type(exc).__name__}: {exc}"
 
     summary["table_counts"] = db.table_counts(eng).set_index("table")["rows"].to_dict()
+    # The freshness check. Everything above reports what this run attempted;
+    # this reports what the database actually holds for today, which is the
+    # only number that distinguishes a pipeline that runs from one that is
+    # merely deployed. Callers turn it into an exit code or an HTTP status.
+    try:
+        summary["rows_today"] = db.rows_today(eng)
+    except Exception as exc:                           # noqa: BLE001
+        summary["rows_today_error"] = f"{type(exc).__name__}: {exc}"
 
     # The public snapshot is written last, so it always describes a completed
     # run. Writing it first would publish a state that a later failure makes

@@ -154,3 +154,52 @@ class TestConnectionUrl(unittest.TestCase):
                         MYSQL_PASSWORD="p@ss/w:rd", MYSQL_DATABASE="d")
         self.assertNotIn("p@ss/w:rd", url)
         self.assertIn("p%40ss%2Fw%3Ard", url)
+
+
+@unittest.skipUnless(mysql_reachable(), "local MySQL not running (docker compose up -d)")
+class TestFreshness(unittest.TestCase):
+    """`rows_today` is the check that would have caught three silent weeks.
+
+    It has to count what arrived *today*, which means two things worth testing:
+    a row fetched today counts, and a row fetched yesterday does not — because
+    the failure it exists to catch looks exactly like yesterday's data still
+    sitting there.
+    """
+
+    CITY = "Freshville_unittest"
+
+    def setUp(self):
+        self.eng = db.engine()
+        frame = pd.DataFrame([{ "city": self.CITY, "country": "Testland",
+                                "latitude": 1.0, "longitude": 2.0 }])
+        self.city_id = int(db.store_cities(frame, self.eng)["city_id"].iloc[0])
+
+    def tearDown(self):
+        from sqlalchemy import text
+        with self.eng.begin() as conn:
+            conn.execute(text("DELETE FROM weather WHERE city_id = :c"), {"c": self.city_id})
+            conn.execute(text("DELETE FROM city_population WHERE city_id = :c"), {"c": self.city_id})
+            conn.execute(text("DELETE FROM cities WHERE city_id = :c"), {"c": self.city_id})
+
+    def _slot(self, retrieved_at: dt.datetime, hour: int) -> pd.DataFrame:
+        return pd.DataFrame([{
+            "city_id": self.city_id,
+            "forecast_time": dt.datetime(2030, 1, 1, hour),
+            "temperature_c": 1.0, "feels_like_c": 1.0, "humidity_pct": 50,
+            "wind_speed_ms": 1.0, "rain_mm_3h": 0.0,
+            "condition_main": "Clear", "condition_desc": "clear sky",
+            "retrieved_at": retrieved_at,
+        }])
+
+    def test_a_row_fetched_today_counts(self):
+        before = db.rows_today(self.eng)["weather"]
+        db.upsert(self._slot(dt.datetime.now(), 0), "weather", self.eng,
+                  update_columns=["retrieved_at"])
+        self.assertEqual(db.rows_today(self.eng)["weather"], before + 1)
+
+    def test_yesterdays_row_does_not(self):
+        before = db.rows_today(self.eng)["weather"]
+        yesterday = dt.datetime.now() - dt.timedelta(days=1)
+        db.upsert(self._slot(yesterday, 3), "weather", self.eng,
+                  update_columns=["retrieved_at"])
+        self.assertEqual(db.rows_today(self.eng)["weather"], before)
