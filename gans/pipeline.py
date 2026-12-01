@@ -27,7 +27,10 @@ def run(slugs: list[str] | None = None, *, with_weather: bool = True,
     """
     slugs = slugs or DEFAULT_CITIES
     eng = db.engine()
-    summary: dict[str, object] = {"cities_requested": len(slugs)}
+    # Named first, because every number below it is only meaningful together
+    # with the answer to "written where?".
+    summary: dict[str, object] = {"target": db.target(),
+                                  "cities_requested": len(slugs)}
 
     frame = cities_mod.scrape_cities(slugs)
     with_ids = db.store_cities(frame, eng)

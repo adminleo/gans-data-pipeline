@@ -227,3 +227,31 @@ class TestNaNNeverReachesTheDriver(unittest.TestCase):
             for value in row.values():
                 self.assertFalse(isinstance(value, float) and value != value,
                                  "a NaN survived into the parameters")
+
+
+class TestTargetNamesTheDatabase(unittest.TestCase):
+    """Every run says where it wrote, because the same code writes to two
+    places and the difference is one environment variable."""
+
+    def setUp(self):
+        self.saved = {k: os.environ.get(k) for k in
+                      ("MYSQL_HOST", "MYSQL_PORT", "MYSQL_DATABASE")}
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_a_local_container_says_so(self):
+        os.environ.update(MYSQL_HOST="127.0.0.1", MYSQL_PORT="3307", MYSQL_DATABASE="gans")
+        self.assertIn("local container", db.target())
+
+    def test_cloud_sql_says_so(self):
+        os.environ.update(MYSQL_HOST="/cloudsql/proj:europe-west3:inst",
+                          MYSQL_DATABASE="gans")
+        line = db.target()
+        self.assertIn("Cloud SQL", line)
+        self.assertNotIn("local", line)
+
+    def test_no_password_leaks_into_it(self):
+        os.environ.update(MYSQL_HOST="10.0.0.5", MYSQL_PORT="3306", MYSQL_DATABASE="gans")
+        self.assertNotIn(os.environ.get("MYSQL_PASSWORD", "\x00never"), db.target())

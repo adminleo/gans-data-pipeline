@@ -121,6 +121,27 @@ def store_population(cities_with_ids: pd.DataFrame, eng: Engine) -> int:
                   update_columns=["population", "population_label", "last_seen_at"])
 
 
+def target() -> str:
+    """Which database a run is about to write to, as a line a human can read.
+
+    Without this the summary is ambiguous in the one way that matters: the same
+    code writes to a Docker container on a laptop and to Cloud SQL, and the
+    only difference is an environment variable. Reading a row count out of one
+    and drawing a conclusion about the other is a mistake that looks exactly
+    like a measurement, and it cost this project an article that had to be
+    withdrawn an hour before publication.
+
+    No credentials: host, port and database name only.
+    """
+    host = os.environ.get("MYSQL_HOST", "127.0.0.1")
+    name = os.environ.get("MYSQL_DATABASE", "gans")
+    if host.startswith("/cloudsql/"):
+        return f"{name} via Cloud SQL socket {host.rsplit('/', 1)[-1]}"
+    port = os.environ.get("MYSQL_PORT", "3306")
+    where = "local container" if host in ("127.0.0.1", "localhost", "::1") else "remote host"
+    return f"{name} at {host}:{port} ({where})"
+
+
 def rows_today(eng: Engine) -> dict[str, int]:
     """How many rows this pipeline wrote today, per source table.
 
