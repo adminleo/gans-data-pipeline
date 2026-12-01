@@ -252,7 +252,7 @@ rather than on what the run believes it did:
 
 ```json
 { "weather_rows": 120, "flight_rows": 681,
-  "table_counts": { "weather": 384, "flights": 1357 },
+  "table_counts": { "weather": 441, "flights": 5624 },
   "rows_today": { "weather": 120, "flights": 682 } }
 ```
 
@@ -261,9 +261,16 @@ this morning. `rows_today` can, and both callers act on it: the local runner
 exits 1, and the Cloud Function returns 500 so Cloud Scheduler records a failed
 attempt.
 
-This exists because of a real three-week gap. The pipeline was deployed, the
-schedule was in the deploy script, and the only days with rows in the database
-were the days somebody ran it by hand — 17 and 18 November, then 24 November,
-then 1 December. Nothing was broken loudly enough to notice, which is the
-failure mode a daily job has. A green console says a resource exists; a row
-count says the job happened.
+It exists because of a failure the 200 was hiding. The schedule fires every
+morning at 04:15 and the function answers 200 in about ten seconds, which is
+all Cloud Scheduler ever sees. Inside that 200, the flights leg had been dying
+on a single missing value — `nan can not be used with MySQL` — and losing all
+680 rows of the day while the weather leg kept writing. Partial failure
+reported in a body nobody reads is indistinguishable from success.
+
+A second lesson, cheaper to learn from someone else: the first version of this
+section claimed the pipeline had not run for three weeks. It had. The database
+that looked untouched was the Docker container on the laptop
+(`MYSQL_HOST=127.0.0.1:3307`), not the Cloud SQL instance the function writes
+to. The query was right, the conclusion was wrong, and the mistake was reading
+the number without checking which system it described.
